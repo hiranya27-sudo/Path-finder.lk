@@ -2,10 +2,21 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from io import BytesIO
+from unittest.mock import Mock, patch
+
+from docx import Document
+
+from worker.career_worker.extraction import (
+    Skill,
+    SkillExtractor,
+    extract_document_text,
+)
 
 from worker.career_worker.ingestion import (
     FixtureJobSource,
     load_fixture_jobs,
+    validate_source_key,
 )
 
 
@@ -15,9 +26,7 @@ FIXTURE_PATH = ROOT / "worker" / "career_worker" / "fixtures" / "jobs.json"
 
 class FixtureJobTests(unittest.TestCase):
     def test_fixture_jobs_are_valid_and_have_stable_source_ids(self) -> None:
-
         source = FixtureJobSource(FIXTURE_PATH)
-
         self.assertEqual(source.source_key, "fixture")
         self.assertTrue(source.is_fixture)
         self.assertTrue(source.fetch_jobs())
@@ -49,6 +58,88 @@ class FixtureJobTests(unittest.TestCase):
 
             with self.assertRaisesRegex(ValueError, "must include a timezone"):
                 load_fixture_jobs(path)
+
+    def test_fixture_adapter_contract(self) -> None:
+        source = FixtureJobSource(FIXTURE_PATH)
+        jobs = source.fetch_jobs()
+
+        self.assertEqual(source.source_key, "fixture")
+        self.assertTrue(source.is_fixture)
+        self.assertTrue(jobs)
+        self.assertTrue(all(job.source_job_id for job in jobs))
+
+    def test_valid_source_keys(self) -> None:
+        for source_key in ("fixture", "jobs_api", "sri-lanka-jobs"):
+            with self.subTest(source_key=source_key):
+                self.assertEqual(validate_source_key(source_key), source_key)
+
+    def test_invalid_source_keys(self) -> None:
+        invalid_keys = ("", "Fixture", "job source", "../jobs", "x" * 64)
+
+        for source_key in invalid_keys:
+            with self.subTest(source_key=source_key):
+                with self.assertRaises(ValueError):
+                    validate_source_key(source_key)
+
+
+class SkillExtractionTests(unittest.TestCase):
+    def test_matches_canonical_names_and_aliases_case_insensitively(self) -> None:
+        extractor = SkillExtractor(
+            [
+                Skill(1, "Python", ("py", "python3")),
+                Skill(2, "Cloud"),
+                Skill(3, "Cloud Platform"),
+            ]
+        )
+
+        matches = extractor.extract("PYTHON3 and Cloud Platform")
+
+        self.assertEqual(
+            [(match.skill_id, match.matched_text) for match in matches],
+            [(1, "PYTHON3"), (3, "Cloud Platform")],
+        )
+
+    def test_rejects_an_alias_shared_by_different_skills(self) -> None:
+        with self.assertRaisesRegex(ValueError, "maps to multiple skills"):
+            SkillExtractor(
+                [
+                    Skill(1, "Python", ("js",)),
+                    Skill(2, "JavaScript", ("JS",)),
+                ]
+            )
+
+    def test_extracts_text_from_synthetic_docx_in_memory(self) -> None:
+        document = Document()
+        document.add_paragraph("Synthetic test document mentioning Python.")
+
+        buffer = BytesIO()
+        document.save(buffer)
+
+        text = extract_document_text("synthetic.docx", buffer.getvalue())
+
+        self.assertIn("Python", text)
+
+    def test_extracts_text_from_pdf_reader(self) -> None:
+        with patch("worker.career_worker.extraction.PdfReader") as reader_factory:
+            reader = reader_factory.return_value
+            reader.is_encrypted = False
+            page = Mock()
+            page.extract_text.return_value = "Synthetic PDF text mentioning Python."
+            reader.pages = [page]
+
+            text = extract_document_text("synthetic.pdf", b"synthetic PDF bytes")
+
+        self.assertEqual(text, "Synthetic PDF text mentioning Python.")
+
+    def test_rejects_unsupported_document_type(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Only PDF and DOCX"):
+            extract_document_text("resume.txt", b"synthetic text")
+
+    def test_rejects_documents_over_size_limit(self) -> None:
+        oversized_content = b"x" * (10 * 1024 * 1024 + 1)
+
+        with self.assertRaisesRegex(ValueError, "10 MiB"):
+            extract_document_text("synthetic.docx", oversized_content)
 
 
 if __name__ == "__main__":

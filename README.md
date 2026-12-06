@@ -49,6 +49,12 @@ service, and a fixture-backed Celery ingestion task. Live vacancy crawling,
 spaCy/PyGithub extraction, review APIs and screens, calibration UI, dynamic
 role discovery, and the recommender remain incomplete.
 
+For the Phase 2 scope and approval gates, see:
+
+- [Phase 2 scope](docs/phase-2/README.md)
+- [Live vacancy source approval gate](docs/phase-2/live-source-approval.md)
+- [Candidate data governance](docs/phase-2/candidate-data-governance.md)
+
 The project plan specifies the taxonomy's size, not the names of its skills or
 roles. The seed catalog is therefore a proposed starting point and needs
 review by the supervisor and local-domain experts before being treated as an

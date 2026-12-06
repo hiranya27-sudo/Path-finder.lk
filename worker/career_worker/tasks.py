@@ -4,10 +4,7 @@ from pathlib import Path
 import psycopg
 
 from career_worker.celery_app import app
-from career_worker.ingestion import ingest_fixture_batch, load_fixture_jobs
 from career_worker.ingestion import FixtureJobSource, ingest_job_source
-
-FIXTURE_PATH = Path(__file__).parent / "fixtures" / "jobs.json"
 
 
 def _database_connection() -> psycopg.Connection:

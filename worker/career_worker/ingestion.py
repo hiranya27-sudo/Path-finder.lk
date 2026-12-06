@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -137,6 +138,11 @@ class FixtureJobSource:
     path: Path
     source_key: str = "fixture"
     is_fixture: bool = True
+
+    def __post_init__(self) -> None:
+        validate_source_key(self.source_key)
+        if not isinstance(self.is_fixture, bool):
+            raise ValueError("is_fixture must be a boolean")
 
     def fetch_jobs(self) -> list[JobPosting]:
         return load_fixture_jobs(self.path)
