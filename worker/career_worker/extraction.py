@@ -5,6 +5,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Sequence
 
+import psycopg
 import spacy
 from docx import Document
 from pypdf import PdfReader
@@ -121,6 +122,42 @@ class SkillExtractor:
             last_end = match.end_char
 
         return selected
+
+
+def load_skill_store(connection: psycopg.Connection) -> list[Skill]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT
+                s.skill_id,
+                s.canonical_name,
+                COALESCE(
+                    array_agg(a.raw_term ORDER BY lower(a.raw_term))
+                        FILTER (WHERE a.alias_id IS NOT NULL),
+                    ARRAY[]::TEXT[]
+                ) AS aliases
+            FROM skills AS s
+            LEFT JOIN skill_aliases AS a
+                ON a.skill_id = s.skill_id
+            GROUP BY s.skill_id, s.canonical_name
+            ORDER BY lower(s.canonical_name), s.skill_id
+            """
+        )
+        rows = cursor.fetchall()
+
+    if not rows:
+        raise RuntimeError(
+            "SkillStore is empty; apply the taxonomy seed or import skills"
+        )
+
+    return [
+        Skill(
+            skill_id=skill_id,
+            canonical_name=canonical_name,
+            aliases=tuple(aliases),
+        )
+        for skill_id, canonical_name, aliases in rows
+    ]
 
 
 def extract_document_text(filename: str, content: bytes) -> str:

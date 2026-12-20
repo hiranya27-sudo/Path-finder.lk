@@ -3,14 +3,19 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from io import BytesIO
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from docx import Document
 
+from worker.career_worker.candidates import (
+    load_candidate_nlp,
+    propose_unknown_terms,
+)
 from worker.career_worker.extraction import (
     Skill,
     SkillExtractor,
     extract_document_text,
+    load_skill_store,
 )
 
 from worker.career_worker.ingestion import (
@@ -140,6 +145,44 @@ class SkillExtractionTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "10 MiB"):
             extract_document_text("synthetic.docx", oversized_content)
+
+    def test_loads_skills_and_aliases_from_skill_store(self) -> None:
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = [
+            (45, "Rust", ["rust-lang"]),
+        ]
+
+        skills = load_skill_store(connection)
+        matches = SkillExtractor(skills).extract("RUST-LANG")
+
+        self.assertEqual(len(skills), 1)
+        self.assertEqual(matches[0].skill_id, 45)
+        self.assertEqual(matches[0].canonical_name, "Rust")
+        self.assertIn("FROM skills AS s", cursor.execute.call_args.args[0])
+
+    def test_proposes_unknown_term_and_excludes_known_skill(self) -> None:
+        skills = [Skill(45, "Python")]
+        extractor = SkillExtractor(skills)
+        text = "Required skill: Rust. Python is also required."
+
+        matches = extractor.extract(text)
+        proposals = propose_unknown_terms(
+            text,
+            load_candidate_nlp(),
+            skills,
+            matches,
+        )
+
+        self.assertEqual(proposals, ["Rust"])
+
+    def test_rejects_an_empty_skill_store(self) -> None:
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = []
+
+        with self.assertRaisesRegex(RuntimeError, "SkillStore is empty"):
+            load_skill_store(connection)
 
 
 if __name__ == "__main__":

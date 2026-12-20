@@ -8,6 +8,7 @@ except ImportError:
     psycopg = None
 
 from worker.career_worker.ingestion import JobPosting, ingest_job_source
+from worker.career_worker.candidates import record_candidate_observations
 
 
 class StaticJobSource:
@@ -267,6 +268,62 @@ class IngestionDatabaseTests(unittest.TestCase):
                 demand_after_fixture = cursor.fetchone()
 
         self.assertEqual(demand_after_fixture, demand_before_fixture)
+
+    def test_candidate_observation_is_idempotent_per_job(self) -> None:
+        source_key = self.make_source_key()
+        candidate_term = f"Rust-{uuid.uuid4().hex}"
+        self.ingest(
+            StaticJobSource(
+                source_key,
+                [self.make_posting("candidate-observation-job")],
+            )
+        )
+
+        with self.connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT job_id FROM jobs WHERE source = %s",
+                    (source_key,),
+                )
+                job_id = cursor.fetchone()[0]
+
+            first_count = record_candidate_observations(
+                connection,
+                job_id,
+                [candidate_term],
+            )
+            replay_count = record_candidate_observations(
+                connection,
+                job_id,
+                [candidate_term, f" {candidate_term.upper()} "],
+            )
+
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT candidate.status, queue.frequency_30d
+                    FROM skill_candidates AS candidate
+                    JOIN skill_candidate_review_queue AS queue
+                      ON queue.candidate_id = candidate.candidate_id
+                    WHERE lower(candidate.raw_term) = lower(%s)
+                    """,
+                    (candidate_term,),
+                )
+                candidate = cursor.fetchone()
+
+        self.assertEqual(first_count, 1)
+        self.assertEqual(replay_count, 0)
+        self.assertEqual(candidate, ("pending", 1))
+
+    def test_known_skill_is_not_staged_as_candidate(self) -> None:
+        with self.connect() as connection:
+            recorded = record_candidate_observations(
+                connection,
+                1,
+                ["Python"],
+            )
+
+        self.assertEqual(recorded, 0)
 
 
 if __name__ == "__main__":
